@@ -52,7 +52,7 @@ Uses the official [Zalo Bot API](https://bot.zaloplatforms.com/docs/).
    npm run zalo:chat-id
    ```
 
-4. Put the printed `ZALO_CHAT_IDS=...` line in `.env`. To add another person, have them message the bot while you run the command again: the printed line keeps the existing IDs.
+4. Put the printed `ZALO_CHAT_IDS=...` line in `.env`. To add more people later, follow [Adding someone to the Zalo bot](docs/zalo-add-users.md).
 5. Send a test message to every configured chat.
 
    ```powershell

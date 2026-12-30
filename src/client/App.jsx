@@ -1298,7 +1298,7 @@ export default function App() {
               </form>
             </section>
 
-            {/* Zalo Chats Card. Read-only: the API has no login, so chats and the token are set in the environment. */}
+            {/* Zalo Chats Card. Read-only: chats and the bot token are set in the environment. */}
             <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-lg">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-base font-bold tracking-wider uppercase text-[var(--text-primary)]">
