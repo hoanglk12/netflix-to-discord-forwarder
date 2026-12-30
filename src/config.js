@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const cwd = process.cwd();
@@ -52,7 +53,27 @@ function parseWebhookUrls({ required = true } = {}) {
   return urls.slice(0, MAX_WEBHOOK_URLS);
 }
 
+// A missing or unreadable token is not fatal here: sending to Zalo reports it,
+// so Discord delivery and the dashboard keep working.
+function loadZaloBotToken() {
+  const inline = process.env.ZALO_BOT_TOKEN?.trim();
+  if (inline) return inline;
+  if (!process.env.ZALO_BOT_TOKEN_PATH?.trim()) return null;
+
+  try {
+    return fs.readFileSync(resolveFromCwd(process.env.ZALO_BOT_TOKEN_PATH), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function parseZaloChatIds() {
+  const ids = (process.env.ZALO_CHAT_IDS || '').split(',').map((id) => id.trim()).filter(Boolean);
+  return [...new Set(ids)];
+}
+
 export function loadConfig({ requireWebhook = true } = {}) {
+  const zaloChatIds = parseZaloChatIds();
   const senderFilter = process.env.GMAIL_SENDER_FILTER?.trim() || 'netflix.com';
   const queryOverride = process.env.GMAIL_QUERY?.trim();
   const gmailTokenJson = process.env.GMAIL_TOKEN_JSON?.trim() || null;
@@ -70,7 +91,9 @@ export function loadConfig({ requireWebhook = true } = {}) {
     gmailTokenPath,
     gmailCredentialsJson,
     gmailTokenJson,
-    discordWebhookUrls: parseWebhookUrls({ required: requireWebhook }),
+    discordWebhookUrls: parseWebhookUrls({ required: requireWebhook && zaloChatIds.length === 0 }),
+    zaloBotToken: loadZaloBotToken(),
+    zaloChatIds,
     pollIntervalMs: getPositiveInt('POLL_INTERVAL_MS', 60000),
     gmailSenderFilter: senderFilter,
     gmailQuery: queryOverride || 'in:inbox newer_than:1d',

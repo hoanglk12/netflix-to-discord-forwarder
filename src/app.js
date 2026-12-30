@@ -73,7 +73,7 @@ app.get('/llms.txt', (c) => {
 > Automated Gmail-to-Discord forwarder and real-time telemetry console for Netflix verification codes and household update confirmation links.
 
 ## Overview
-This service monitors Gmail for incoming Netflix security and household management emails, extracts one-time verification access codes and one-click household confirmation links, and broadcasts formatted embeds to Discord webhook channels with zero duplicates using a 5-slot deduplication sliding window.
+This service monitors Gmail for incoming Netflix security and household management emails, extracts one-time verification access codes and one-click household confirmation links, and delivers them to Discord webhook channels and, when configured, Zalo chats. Delivery is tracked per destination, so mail that already arrived is not sent to it again.
 
 ## Key APIs
 - \`GET /api/snapshot\`: Read-only telemetry snapshot containing config, poll status, 5-slot deduplication checkpoint, and circular log ring.

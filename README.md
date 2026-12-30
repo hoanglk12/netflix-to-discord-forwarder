@@ -1,22 +1,24 @@
 # Netflix Email To Discord Forwarder
 
-Local Node.js service for Windows that polls Gmail for Netflix emails and forwards them to a Discord webhook as rich embeds.
+Local Node.js service for Windows that polls Gmail for Netflix emails and forwards them to Discord webhooks as rich embeds and, optionally, to Zalo chats as text messages.
 
 ## Features
 
 - Gmail polling with OAuth desktop flow and saved refresh token
 - Smart message selection: forward latest 5 Netflix emails per run
-- Duplicate detection: skip sending when all 5 latest IDs exactly match previous run
+- Duplicate detection per destination: a run sends only to destinations that are missing an email
+- Failure isolation: one failing webhook or chat does not stop the others, and is retried on the next run
 - Rich Discord embeds with sender details, timestamps, and previews
-- Exponential backoff for transient Gmail and Discord failures
+- Zalo messages with the code and action link first
+- Exponential backoff for transient Gmail, Discord, and Zalo failures
 - Safe checkpoint writes for once-run history
 - Web dashboard for easy configuration and manual triggers
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 22+
 - A Google Cloud OAuth desktop client with Gmail API enabled
-- A Discord webhook URL
+- At least one destination: a Discord webhook URL or a Zalo bot
 
 ## Setup
 
@@ -38,13 +40,50 @@ Local Node.js service for Windows that polls Gmail for Netflix emails and forwar
 
    This opens a browser, asks for consent, and stores the refresh token at `GMAIL_TOKEN_PATH`.
 
+### Zalo (optional)
+
+Uses the official [Zalo Bot API](https://bot.zaloplatforms.com/docs/).
+
+1. In Zalo, open the **Zalo Bot Manager** account and choose **Tạo bot** (Create bot) from the chat menu. The bot's name must start with `Bot`. Zalo sends you the bot token as a message.
+2. Save the token in a local file, for example `./secrets/zalo-bot-token.txt`, and set `ZALO_BOT_TOKEN_PATH` in `.env` to that path.
+3. Find the chat ID. Run the command, then send your bot any message in Zalo while it waits.
+
+   ```powershell
+   npm run zalo:chat-id
+   ```
+
+4. Put the printed `ZALO_CHAT_IDS=...` line in `.env`. To add another person, have them message the bot while you run the command again: the printed line keeps the existing IDs.
+5. Send a test message to every configured chat.
+
+   ```powershell
+   npm run zalo:test
+   ```
+
+6. Restart the dashboard if it is running. Zalo settings are read when it starts.
+
+On Vercel, set `ZALO_BOT_TOKEN` and `ZALO_CHAT_IDS` as environment variables and redeploy. The Upstash Redis integration is required there: without it, the record of what was sent is lost between instances and emails are sent again.
+
+Things to know:
+
+- Everyone in a configured chat can use the codes and links it receives.
+- Zalo has no API for deleting a message, so sent messages stay. The dashboard's delete button only covers Discord.
+- A new chat first receives the emails in the current window (up to `FORWARD_LATEST_COUNT`).
+- The free plan allows 3,000 messages a month across all chats of the bot. Each email to each chat is one message. Once the quota is used up (error 429), Zalo sends fail until it resets, and Discord carries on.
+- If Zalo does not answer in time, the email is sent again on the next run, so it can occasionally arrive twice.
+- `zalo:chat-id` does not work while a webhook is registered for the bot.
+
 ### Running
 
 ```powershell
 npm run once
 ```
 
-Sends the latest 5 Netflix-matching emails as of that run time. If the exact same 5 emails (by ID) were sent in the previous run, this run skips them.
+Looks at the latest 5 Netflix-matching emails as of that run time and delivers them to every destination that is missing one:
+
+- **Discord** shows the current window: the previous posts are deleted and all 5 are posted again.
+- **Zalo** gets only the emails that chat has not received yet.
+
+If no destination is missing an email, the run sends nothing. If a destination fails, the others are still served and the command exits with code 1.
 
 ### Web Dashboard
 
@@ -71,20 +110,23 @@ Environment variables (set in `.env`):
 ### Required
 - `GMAIL_OAUTH_CREDENTIALS_PATH`: path to the Google OAuth desktop client JSON (e.g., `./secrets/gmail-oauth-client.json`)
 - `GMAIL_TOKEN_PATH`: path to the saved OAuth token JSON (created by `npm run auth`, e.g., `./secrets/gmail-token.json`)
-- `DISCORD_WEBHOOK_URL`: Discord webhook URL where emails will be posted
+- `DISCORD_WEBHOOK_URL`: Discord webhook URL where emails will be posted (up to 5, comma-separated). Can be left empty if `ZALO_CHAT_IDS` is set
 
 ### Optional
+- `ZALO_BOT_TOKEN_PATH`: path to a local file containing the Zalo bot token
+- `ZALO_BOT_TOKEN`: the token itself, for hosts without local files such as Vercel. Takes precedence over the path
+- `ZALO_CHAT_IDS`: comma-separated Zalo chat IDs. Leave empty to turn Zalo off
 - `GMAIL_QUERY`: full Gmail search query (default: `in:inbox newer_than:1d` for last 24h)
 - `GMAIL_SENDER_FILTER`: sender domain to filter by when using default query (default: `netflix.com`)
 - `GMAIL_FETCH_LIMIT`: max recent messages to inspect per poll (default: `25`)
 - `FORWARD_LATEST_COUNT`: number of latest matching emails to consider for sending (default: `5`)
 - `CHECKPOINT_PATH`: local file storing run state (default: `./data/checkpoint.json`)
 - `LOG_FILE_PATH`: application log file (default: `./output/app.log`)
-- `CHECKPOINT_MAX_IDS`: max IDs to remember in checkpoint (default: `250`)
+- `CHECKPOINT_MAX_IDS`: max IDs to remember per destination (default: `250`)
 
 ### Checkpoint Behavior
 
-The checkpoint file stores the latest 5 message IDs from each run. If the current latest 5 IDs exactly match the previous run's 5 IDs, the messages are skipped.
+The checkpoint stores which message IDs each destination has received, and is saved after every destination. Destinations are stored as hashes, so it contains no Zalo chat IDs. It does contain Discord webhook URLs, which are needed to delete old posts. Deleting the checkpoint sends the current window again, including to Zalo.
 
 ## Verification
 
@@ -98,8 +140,8 @@ npm test
 
 1. Run `npm run once` and confirm the latest 5 matching emails appear in Discord.
 2. Run `npm run once` again and confirm:
-   - If no new emails arrived: nothing posts (duplicate-5 detection blocks them)
-   - If new emails arrived: only the new ones post
+   - If no new emails arrived: nothing is sent
+   - If new emails arrived: Discord is replaced with the latest 5, and Zalo gets only the new ones
 3. Wait for a new Gmail message to arrive, then run `npm run once` to confirm it posts.
 4. Test Discord webhook failure by breaking the webhook URL temporarily, then run `npm run once` to confirm retries and graceful error handling.
 
@@ -119,3 +161,7 @@ Each forwarded email appears as a rich Discord embed with:
 - **Color**: Netflix orange (14875136)
 
 All content is safely truncated to stay within Discord limits. No attachments are included.
+
+## Zalo Message Format
+
+Plain text, at most 2,000 characters, in this order: subject, code, action link (or the Gmail link if there is none), received time in GMT+7, and a preview of up to 500 characters. Only the preview is cut to fit. An action link too long for the limit is replaced by the Gmail link.

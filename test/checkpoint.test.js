@@ -76,3 +76,9 @@ test('passes through values without tracked posts', () => {
   assert.equal(toPublicCheckpoint(null, [urlA]), null);
   assert.deepEqual(toPublicCheckpoint({ status: 'Not initialized' }, [urlA]), { status: 'Not initialized' });
 });
+
+test('keeps per-destination delivery state out of the public view', () => {
+  const view = toPublicCheckpoint({ ...sampleCheckpoint(), deliveredByDestination: { 'zalo:abc': ['m1'] } }, [urlA]);
+
+  assert.equal('deliveredByDestination' in view, false);
+});
