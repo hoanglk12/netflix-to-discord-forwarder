@@ -82,6 +82,19 @@ Environment variables (set in `.env`):
 - `LOG_FILE_PATH`: application log file (default: `./output/app.log`)
 - `CHECKPOINT_MAX_IDS`: max IDs to remember in checkpoint (default: `250`)
 
+### Vercel deployment
+- `API_AUTH_TOKEN`: shared secret that every `/api/*` route requires when deployed. **Until it is set, every API request is answered with 401.** `npm run ui` on localhost does not need it.
+
+Generate a random value, then paste it when `vercel env add` asks. Repeat for `preview` if you use preview deployments, and redeploy so the new value takes effect:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+npx vercel env add API_AUTH_TOKEN production
+npm run deploy
+```
+
+The dashboard asks for the token and remembers it until the tab is closed. Scripts and schedulers must send it as a header: `Authorization: Bearer <token>`. Do not put the token in a `VITE_*` variable, because those are compiled into the public JavaScript.
+
 ### Checkpoint Behavior
 
 The checkpoint file stores the latest 5 message IDs from each run. If the current latest 5 IDs exactly match the previous run's 5 IDs, the messages are skipped.

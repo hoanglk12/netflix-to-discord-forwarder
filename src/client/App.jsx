@@ -26,6 +26,7 @@ import {
   KeyRound,
   Mail,
 } from 'lucide-react';
+import { apiFetch, setApiToken, UnauthorizedError } from './api.js';
 
 const MAX_CHANNELS = 5;
 const POLL_INTERVAL_MS = 10000;
@@ -131,6 +132,72 @@ const CATEGORY_META = {
   },
 };
 
+function AccessGate({ error, onSubmit }) {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const value = token.trim();
+    if (!value || busy) return;
+    setBusy(true);
+    await onSubmit(value);
+    setBusy(false);
+  };
+
+  return (
+    <main className="flex min-h-screen items-center justify-center px-4">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-lg"
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-500 shadow-inner">
+            <KeyRound className="h-5 w-5" />
+          </div>
+          <h1 className="font-display text-xl font-extrabold tracking-wider uppercase text-[var(--text-primary)]">
+            Dashboard Locked
+          </h1>
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="apiTokenInput" className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            Access Token
+          </label>
+          <input
+            id="apiTokenInput"
+            type="password"
+            autoComplete="current-password"
+            autoFocus
+            required
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? 'apiTokenError apiTokenHint' : 'apiTokenHint'}
+            className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sunken)] px-3 py-2 font-mono-tabular text-sm text-[var(--text-primary)] focus:border-teal-500 focus:outline-none"
+          />
+          {error && (
+            <p id="apiTokenError" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-400">
+              {error}
+            </p>
+          )}
+          <p id="apiTokenHint" className="text-xs text-[var(--text-muted)]">
+            Enter the server's <code className="font-semibold text-teal-700 dark:text-teal-400">API_AUTH_TOKEN</code> value. This tab remembers it until you close it.
+          </p>
+        </div>
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer shadow-xs"
+        >
+          {busy ? 'Checking…' : 'Unlock'}
+        </button>
+      </form>
+    </main>
+  );
+}
+
 export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('nf:theme') || 'dark');
   const [autoPoll, setAutoPoll] = useState(true);
@@ -138,6 +205,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState(null);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [accessPrompt, setAccessPrompt] = useState(null); // null | 'missing' | 'rejected'
 
   // Run state
   const [running, setRunning] = useState(false);
@@ -190,9 +258,24 @@ export default function App() {
     }
   }, []);
 
+  // A 401 swaps the dashboard for the token form and drops the data on screen.
+  const callApi = useCallback(async (path, options) => {
+    try {
+      const res = await apiFetch(path, options);
+      setAccessPrompt(null);
+      return res;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setSnapshot(null);
+        setAccessPrompt(err.rejected ? 'rejected' : 'missing');
+      }
+      throw err;
+    }
+  }, []);
+
   const fetchSnapshot = useCallback(async () => {
     try {
-      const res = await fetch('/api/snapshot', { cache: 'no-store' });
+      const res = await callApi('/api/snapshot', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || data.error) {
         throw new Error(data.error || `HTTP ${res.status}`);
@@ -201,21 +284,26 @@ export default function App() {
       setFetchError(null);
       setLastSyncedAt(Date.now());
     } catch (err) {
-      setFetchError(err.message);
+      setFetchError(err instanceof UnauthorizedError ? null : err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [callApi]);
 
   useEffect(() => {
     fetchSnapshot();
   }, [fetchSnapshot]);
 
   useEffect(() => {
-    if (!autoPoll) return undefined;
+    if (!autoPoll || accessPrompt) return undefined;
     const timer = setInterval(fetchSnapshot, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [autoPoll, fetchSnapshot]);
+  }, [autoPoll, accessPrompt, fetchSnapshot]);
+
+  const handleUnlock = async (token) => {
+    setApiToken(token);
+    await fetchSnapshot();
+  };
 
   const handleCopy = useCallback((text, label) => {
     navigator.clipboard?.writeText(text);
@@ -228,7 +316,7 @@ export default function App() {
     setRunning(true);
     setDeleteFeedback(null);
     try {
-      const res = await fetch('/api/run', { method: 'POST' });
+      const res = await callApi('/api/run', { method: 'POST' });
       const data = await res.json();
       if (!res.ok || data.error) {
         const errMsg = maskSecrets(data.error || 'Run failed');
@@ -283,7 +371,7 @@ export default function App() {
     setChannelBusy(true);
     setChannelFeedback(null);
     try {
-      const res = await fetch('/api/config', {
+      const res = await callApi('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'add', webhookUrl: url }),
@@ -308,7 +396,7 @@ export default function App() {
     setChannelBusy(true);
     setChannelFeedback(null);
     try {
-      const res = await fetch('/api/config', {
+      const res = await callApi('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'remove', index }),
@@ -332,7 +420,7 @@ export default function App() {
     setPingingIdx(index);
     setChannelFeedback(null);
     try {
-      const res = await fetch('/api/config', {
+      const res = await callApi('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'test', index }),
@@ -355,7 +443,7 @@ export default function App() {
     setDeletingPosts(true);
     setDeleteFeedback(null);
     try {
-      const res = await fetch('/api/delete-messages', { method: 'POST' });
+      const res = await callApi('/api/delete-messages', { method: 'POST' });
       const data = await res.json();
       if (!res.ok || data.error) {
         setDeleteFeedback({ tone: 'err', text: maskSecrets(data.error || 'Delete failed') });
@@ -565,6 +653,15 @@ export default function App() {
       classes: 'bg-emerald-500/10 text-emerald-800 border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300',
     };
   }, [fetchError, running, status.isRunning, effectiveOutcome.code, channels.length]);
+
+  if (accessPrompt) {
+    return (
+      <AccessGate
+        error={fetchError || (accessPrompt === 'rejected' ? 'That token was not accepted.' : null)}
+        onSubmit={handleUnlock}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen pb-16">
