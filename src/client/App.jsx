@@ -473,6 +473,13 @@ export default function App() {
     return list.map(describeWebhookChannel);
   }, [config.discordWebhookUrls]);
 
+  const zaloChatCount = Number(config.zaloChatCount) || 0;
+  const hasDestination = channels.length > 0 || zaloChatCount > 0;
+  const destinationSummary = [
+    channels.length > 0 && `${channels.length} Discord channel${channels.length === 1 ? '' : 's'}`,
+    zaloChatCount > 0 && `${zaloChatCount} Zalo chat${zaloChatCount === 1 ? '' : 's'}`,
+  ].filter(Boolean).join(' and ');
+
   const parsedLogs = useMemo(() => rawLogs.map(parseLogEntry), [rawLogs]);
 
   const filteredLogs = useMemo(() => {
@@ -547,7 +554,7 @@ export default function App() {
       return {
         kind: 'running',
         title: 'Polling Gmail & evaluating 5-email deduplication window…',
-        subtitle: 'Checking latest matching Netflix messages and syncing with Discord webhooks.',
+        subtitle: 'Checking the latest matching Netflix messages and delivering them to every destination.',
         tone: 'teal',
       };
     }
@@ -572,8 +579,8 @@ export default function App() {
       const count = lastRun?.sent || windowSlots.filter((s) => s.message).length || 1;
       return {
         kind: 'posted',
-        title: `Forwarded ${count} Netflix email${count === 1 ? '' : 's'} to ${channels.length || 1} Discord channel${channels.length === 1 ? '' : 's'}`,
-        subtitle: 'Previous Discord messages from the earlier window were cleaned up automatically before posting.',
+        title: `Forwarded ${count} Netflix email${count === 1 ? '' : 's'}`,
+        subtitle: `Destinations: ${destinationSummary || 'none configured'}.`,
         at: lastRun?.at || ckptRunAt,
         tone: 'emerald',
       };
@@ -582,8 +589,8 @@ export default function App() {
     if (outcomeKind === 'skipped') {
       return {
         kind: 'skipped',
-        title: `Skipped — Latest ${windowSize} emails match the previous run window`,
-        subtitle: 'Duplicate-window protection prevented re-posting the same 5 emails to Discord.',
+        title: 'Skipped — No new emails since the last delivery',
+        subtitle: 'Every destination already has the emails in the current window.',
         at: lastRun?.at || ckptRunAt,
         tone: 'amber',
       };
@@ -612,11 +619,11 @@ export default function App() {
     return {
       kind: 'idle',
       title: 'Ready for Initial Poll Cycle',
-      subtitle: 'Click "Run Now" to fetch the latest 5 Netflix emails from Gmail and forward them to Discord.',
+      subtitle: 'Click "Run Poll Now" to fetch the latest Netflix emails from Gmail and forward them.',
       at: null,
       tone: 'slate',
     };
-  }, [running, status.isRunning, lastRun, checkpoint, windowSlots, channels.length, windowSize, config]);
+  }, [running, status.isRunning, lastRun, checkpoint, windowSlots, destinationSummary, config]);
 
   const systemStatusPill = useMemo(() => {
     if (fetchError) {
@@ -640,9 +647,9 @@ export default function App() {
         classes: 'bg-rose-500/10 text-rose-700 border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300',
       };
     }
-    if (channels.length === 0) {
+    if (!hasDestination) {
       return {
-        label: 'NO WEBHOOKS',
+        label: 'NO DESTINATIONS',
         dot: 'bg-amber-500 dark:bg-amber-400',
         classes: 'bg-amber-500/10 text-amber-800 border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300',
       };
@@ -652,7 +659,7 @@ export default function App() {
       dot: 'bg-emerald-500 dark:bg-emerald-400',
       classes: 'bg-emerald-500/10 text-emerald-800 border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300',
     };
-  }, [fetchError, running, status.isRunning, effectiveOutcome.code, channels.length]);
+  }, [fetchError, running, status.isRunning, effectiveOutcome.code, hasDestination]);
 
   if (accessPrompt) {
     return (
@@ -824,7 +831,7 @@ export default function App() {
                   ))}
                 </div>
                 <p className="mt-1.5 font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                  Skips when all {windowSize} IDs match
+                  Skips when nothing is new
                 </p>
               </div>
 
@@ -835,15 +842,15 @@ export default function App() {
                     04 // Deliver
                   </span>
                   <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                    WEBHOOKS
+                    FAN-OUT
                   </span>
                 </div>
-                <p className="mt-1 font-display text-base font-bold text-[var(--text-primary)]">Discord Channels</p>
+                <p className="mt-1 font-display text-base font-bold text-[var(--text-primary)]">Discord & Zalo</p>
                 <p className="mt-1 font-mono-tabular text-xs font-bold text-indigo-700 dark:text-indigo-400">
-                  {channels.length} / {MAX_CHANNELS} Active Endpoints
+                  {channels.length} / {MAX_CHANNELS} Discord • {zaloChatCount} Zalo
                 </p>
                 <p className="mt-1.5 font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                  {activePosts.length} tracked msg(s) live
+                  {activePosts.length} Discord msg(s) live
                 </p>
               </div>
             </div>
@@ -852,9 +859,9 @@ export default function App() {
             <div className="flex flex-col justify-center gap-2 lg:col-span-3">
               <button
                 type="button"
-                disabled={running || status.isRunning || channels.length === 0}
+                disabled={running || status.isRunning || !hasDestination}
                 onClick={handleRunNow}
-                aria-label="Trigger Gmail poll and forward matching emails to Discord now"
+                aria-label="Trigger Gmail poll and forward matching emails to all destinations now"
                 className="flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-lg bg-teal-600 px-5 py-4 font-display text-lg font-extrabold tracking-wider text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 uppercase shadow-md shadow-teal-500/20 transition disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 disabled:shadow-none cursor-pointer"
               >
                 <Play className="h-5 w-5 fill-current" />
@@ -1289,6 +1296,23 @@ export default function App() {
                   Persisted to Upstash Redis (<code className="text-teal-700 dark:text-teal-400 font-semibold">upstash-kv-violet-village</code>) on Vercel or <code className="text-teal-700 dark:text-teal-400 font-semibold">.env</code> locally.
                 </p>
               </form>
+            </section>
+
+            {/* Zalo Chats Card. Read-only: chats and the bot token are set in the environment. */}
+            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-lg">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-base font-bold tracking-wider uppercase text-[var(--text-primary)]">
+                  Zalo Chats
+                </h2>
+                <span className="font-mono-tabular text-xs font-semibold text-[var(--text-secondary)]">
+                  {zaloChatCount} configured
+                </span>
+              </div>
+              <p className="mt-2 text-xs text-[var(--text-secondary)]">
+                {zaloChatCount > 0
+                  ? 'Each chat gets every new email once. Zalo messages cannot be deleted from here.'
+                  : 'Not configured. Set the Zalo bot token and ZALO_CHAT_IDS in the environment to turn it on (see README).'}
+              </p>
             </section>
 
             {/* Checkpoint & Active Discord Post Cleanup */}

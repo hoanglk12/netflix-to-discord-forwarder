@@ -28,9 +28,20 @@ export function createEmptyState(dayKey = getLocalDayKey()) {
     lastOnceRunAt: null,
     lastSuccessAt: null,
     lastSentDiscordMessages: [],
+    deliveredByDestination: null,
     windowMessages: [],
     lastOutcome: null,
   };
+}
+
+// Null means the checkpoint predates per-destination tracking.
+function sanitizeDelivered(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return Object.fromEntries(
+    Object.entries(raw)
+      .filter(([, ids]) => Array.isArray(ids))
+      .map(([key, ids]) => [key, ids.filter(Boolean)]),
+  );
 }
 
 function sanitizeWindowMessage(item) {
@@ -63,10 +74,11 @@ export function normalizeState(raw, maxIds = 250, dayKey = getLocalDayKey()) {
     lastOnceRunAt: raw.lastOnceRunAt || null,
     lastSuccessAt: raw.lastSuccessAt || null,
     lastSentDiscordMessages: Array.isArray(raw.lastSentDiscordMessages) ? raw.lastSentDiscordMessages : [],
+    deliveredByDestination: sanitizeDelivered(raw.deliveredByDestination),
     windowMessages: Array.isArray(raw.windowMessages)
       ? raw.windowMessages.map(sanitizeWindowMessage).filter(Boolean)
       : [],
-    lastOutcome: ['posted', 'skipped', 'nothing'].includes(raw.lastOutcome) ? raw.lastOutcome : null,
+    lastOutcome: ['posted', 'skipped', 'nothing', 'failed'].includes(raw.lastOutcome) ? raw.lastOutcome : null,
   };
 
   if (normalized.day !== dayKey) {
@@ -76,6 +88,7 @@ export function normalizeState(raw, maxIds = 250, dayKey = getLocalDayKey()) {
       lastOnceRunAt: normalized.lastOnceRunAt,
       lastSuccessAt: normalized.lastSuccessAt,
       lastSentDiscordMessages: normalized.lastSentDiscordMessages,
+      deliveredByDestination: normalized.deliveredByDestination,
       windowMessages: normalized.windowMessages,
       lastOutcome: normalized.lastOutcome,
     };
@@ -102,8 +115,8 @@ async function loadRedisCheckpoint() {
     const redis = new Redis(credentials);
     return await redis.get(CHECKPOINT_REDIS_KEY);
   } catch (error) {
-    console.error('Failed to load checkpoint from Redis', error);
-    return null;
+    // Treating this as an empty checkpoint would resend everything.
+    throw new Error(`Failed to load checkpoint from Redis: ${error.message}`, { cause: error });
   }
 }
 
@@ -116,7 +129,9 @@ async function saveRedisCheckpoint(state) {
     const redis = new Redis(credentials);
     await redis.set(CHECKPOINT_REDIS_KEY, state);
   } catch (error) {
-    console.error('Failed to save checkpoint to Redis', error);
+    // Stops the run: sending without a record would resend the same mail next time.
+    // The client's message quotes the whole checkpoint, webhook URLs included.
+    throw new Error(`Failed to save checkpoint to Redis (${error.name}).`);
   }
 }
 
@@ -125,11 +140,12 @@ export function setCheckpointCache(rawState) {
   inMemoryCheckpointAt = Date.now();
 }
 
-export async function loadCheckpoint(filePath, maxIds) {
+// `fresh` skips the cache, which can lag behind a run on another instance.
+export async function loadCheckpoint(filePath, maxIds, { fresh = false } = {}) {
   const dayKey = getLocalDayKey();
 
   if (process.env.VERCEL) {
-    const isStale = !inMemoryCheckpoint || Date.now() - inMemoryCheckpointAt >= CHECKPOINT_CACHE_TTL_MS;
+    const isStale = fresh || !inMemoryCheckpoint || Date.now() - inMemoryCheckpointAt >= CHECKPOINT_CACHE_TTL_MS;
     if (isStale) {
       const redisState = await loadRedisCheckpoint();
       inMemoryCheckpoint = redisState || createEmptyState(dayKey);
@@ -195,9 +211,10 @@ export function toPublicCheckpoint(state, webhookUrls = []) {
     return state;
   }
 
+  const { deliveredByDestination, ...publicState } = state;
   const entries = Array.isArray(state.lastSentDiscordMessages) ? state.lastSentDiscordMessages : [];
   return {
-    ...state,
+    ...publicState,
     lastSentDiscordMessages: entries.map((entry) => {
       const webhookIndex = webhookUrls.indexOf(entry?.webhookUrl);
       return {
@@ -235,6 +252,7 @@ export function buildCheckpointForOnceRun(
     lastOnceRunAt: nowIso,
     lastSuccessAt: deliveredIds.length > 0 ? nowIso : baseState.lastSuccessAt,
     lastSentDiscordMessages: discordMessages,
+    deliveredByDestination: options.deliveredByDestination ?? currentState.deliveredByDestination ?? null,
     windowMessages,
     lastOutcome: outcome,
   };

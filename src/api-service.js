@@ -26,6 +26,8 @@ let lastRunResult = null;
 const WEBHOOK_REDIS_KEY = 'netflix-forwarder:webhook-urls';
 const LOGS_REDIS_KEY = 'netflix-forwarder:logs';
 const LOCK_REDIS_KEY = 'netflix-forwarder:run-lock';
+// Must outlast a run in which several destinations fail and retry.
+const RUN_LOCK_TTL_SECONDS = 180;
 const MAX_REDIS_LOGS = 100;
 const WEBHOOK_CACHE_TTL_MS = 15000;
 
@@ -137,15 +139,20 @@ async function getGmailService() {
   return gmailPromise;
 }
 
-export async function getConfigView() {
-  const { config } = await getCoreServices({ withWebhooks: true });
+function toPublicConfig(config) {
   return {
     gmailQuery: config.gmailQuery,
     gmailSenderFilter: config.gmailSenderFilter,
     forwardLatestCount: config.forwardLatestCount,
     gmailFetchLimit: config.gmailFetchLimit,
     discordWebhookUrls: config.discordWebhookUrls.map((u) => `${u.slice(0, 50)}...`),
+    zaloChatCount: config.zaloChatIds.length,
   };
+}
+
+export async function getConfigView() {
+  const { config } = await getCoreServices({ withWebhooks: true });
+  return toPublicConfig(config);
 }
 
 export async function getStatusView() {
@@ -232,13 +239,7 @@ export async function getSnapshotView() {
 
         const normalizedCkpt = normalizeState(rawCheckpoint || createEmptyState(), config.checkpointMaxIds);
         return {
-          config: {
-            gmailQuery: config.gmailQuery,
-            gmailSenderFilter: config.gmailSenderFilter,
-            forwardLatestCount: config.forwardLatestCount,
-            gmailFetchLimit: config.gmailFetchLimit,
-            discordWebhookUrls: config.discordWebhookUrls.map((u) => `${u.slice(0, 50)}...`),
-          },
+          config: toPublicConfig(config),
           status: {
             isRunning,
             lastRunResult,
@@ -276,15 +277,15 @@ export async function runNow() {
   }
 
   const { config, logger } = await getCoreServices({ withWebhooks: true });
-  if (config.discordWebhookUrls.length === 0) {
-    return { status: 400, data: { error: 'No Discord webhook URLs configured. Add one via the channel panel first.' } };
+  if (config.discordWebhookUrls.length === 0 && config.zaloChatIds.length === 0) {
+    return { status: 400, data: { error: 'No destinations configured. Add a Discord webhook in the channel panel or set ZALO_CHAT_IDS.' } };
   }
 
   let redisLockAcquired = false;
   const redis = process.env.VERCEL ? await getRedisClient() : null;
   if (redis) {
     try {
-      const lockRes = await redis.set(LOCK_REDIS_KEY, String(Date.now()), { nx: true, ex: 60 });
+      const lockRes = await redis.set(LOCK_REDIS_KEY, String(Date.now()), { nx: true, ex: RUN_LOCK_TTL_SECONDS });
       if (!lockRes) {
         return { status: 409, data: { error: 'Poll already running on another instance' } };
       }
@@ -349,14 +350,14 @@ export async function runNow() {
 
 export async function deleteAllSentMessages() {
   const { config, logger } = await getCoreServices({ withWebhooks: true });
-  const checkpoint = await loadCheckpoint(config.checkpointPath, config.checkpointMaxIds);
-  const messages = checkpoint.lastSentDiscordMessages || [];
+  const loadFresh = () => loadCheckpoint(config.checkpointPath, config.checkpointMaxIds, { fresh: true });
+  const messages = (await loadFresh()).lastSentDiscordMessages || [];
 
   if (messages.length === 0) {
     return { status: 200, data: { noMessages: true, deleted: 0, failed: 0, message: 'No message to delete' } };
   }
 
-  const remaining = [];
+  const failedEntries = [];
   let deleted = 0;
   let failed = 0;
 
@@ -369,12 +370,19 @@ export async function deleteAllSentMessages() {
       deleted += 1;
     } catch (error) {
       failed += 1;
-      remaining.push(entry);
+      failedEntries.push(entry);
       await logger.warn('Failed to delete Discord message', { messageId, error: error.message });
     }
   }
 
-  await saveCheckpoint(config.checkpointPath, { ...checkpoint, lastSentDiscordMessages: remaining });
+  // Reloaded so that a run which finished meanwhile keeps its posts and delivery record.
+  const handledIds = new Set(messages.map(({ messageId }) => messageId));
+  const checkpoint = await loadFresh();
+  const newerPosts = checkpoint.lastSentDiscordMessages.filter(({ messageId }) => !handledIds.has(messageId));
+  await saveCheckpoint(config.checkpointPath, {
+    ...checkpoint,
+    lastSentDiscordMessages: [...failedEntries, ...newerPosts],
+  });
 
   const logMsg = `${formatLogTimestamp()} INFO Deleted previous Discord messages ${JSON.stringify({ deleted, failed })}`;
   if (process.env.VERCEL) {
