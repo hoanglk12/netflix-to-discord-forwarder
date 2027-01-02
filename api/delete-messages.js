@@ -1,8 +1,7 @@
-import { withApiAuth } from '../src/api-auth.js';
 import { deleteAllSentMessages } from '../src/api-service.js';
 import { isCrossOriginWrite } from '../src/request-guard.js';
 
-export default withApiAuth(async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.statusCode = 405;
     res.setHeader('Content-Type', 'application/json');
@@ -27,4 +26,4 @@ export default withApiAuth(async function handler(req, res) {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ error: error.message }));
   }
-});
+}

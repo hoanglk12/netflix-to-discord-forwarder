@@ -1,11 +1,5 @@
 import { Hono } from 'hono';
 import {
-  hasValidApiToken,
-  isLocalRequest,
-  UNAUTHORIZED_BODY,
-  UNAUTHORIZED_HEADERS,
-} from './api-auth.js';
-import {
   addWebhookUrl,
   deleteAllSentMessages,
   getCheckpointView,
@@ -20,16 +14,6 @@ import {
 import { isCrossOriginWrite } from './request-guard.js';
 
 export const app = new Hono();
-
-// Everything under /api/* needs the shared token, except on the local dashboard
-app.use('/api/*', async (c, next) => {
-  const host = c.req.header('host') ?? new URL(c.req.url).host;
-  if (!isLocalRequest(host) && !hasValidApiToken(c.req.header('authorization'))) {
-    return c.json(UNAUTHORIZED_BODY, 401, UNAUTHORIZED_HEADERS);
-  }
-
-  return next();
-});
 
 // Cross-origin write guard middleware for all /api/* routes
 app.use('/api/*', async (c, next) => {
@@ -92,8 +76,6 @@ app.get('/llms.txt', (c) => {
 This service monitors Gmail for incoming Netflix security and household management emails, extracts one-time verification access codes and one-click household confirmation links, and delivers them to Discord webhook channels and, when configured, Zalo chats. Delivery is tracked per destination, so mail that already arrived is not sent to it again.
 
 ## Key APIs
-Every \`/api/*\` route requires an \`Authorization: Bearer <token>\` header and answers 401 without it.
-
 - \`GET /api/snapshot\`: Read-only telemetry snapshot containing config, poll status, 5-slot deduplication checkpoint, and circular log ring.
 - \`POST /api/poll\`: Protected on-demand forwarder run.
 - \`POST /api/config\`: Webhook destination configuration.
