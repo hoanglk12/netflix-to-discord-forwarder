@@ -32,7 +32,7 @@ You need your computer for this, with the bot token already set up (see [Zalo in
 
 6. If you use Vercel, go to Settings → Environment Variables and update `ZALO_CHAT_IDS` with everything after the `=`. Redeploy, or the change won't take effect. If you run the dashboard on your computer, restart it instead.
 
-7. Open the dashboard. On Vercel it asks for your access token (the `API_AUTH_TOKEN` value). The number on the Zalo Chats card should have gone up by one. Click Run Poll Now, and the new person gets up to 5 Netflix emails from the last 24 hours. If there weren't any, nothing arrives until the next email and click.
+7. Open the dashboard. The number on the Zalo Chats card should have gone up by one. Click Run Poll Now, and the new person gets up to 5 Netflix emails from the last 24 hours. If there weren't any, nothing arrives until the next email and click.
 
 ## Removing someone
 
